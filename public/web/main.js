@@ -265,6 +265,27 @@ function renderInboxPlaceholder() {
   </div>`;
 }
 
+// Settings overlay rendering, kept separate from the main render() so background polls and
+// data updates do not rebuild the sheet — rebuilding replayed the sheetIn entry animation,
+// which made the settings area blink while it was open.
+let overlayKey = '';
+
+function overlaySignature() {
+  return [
+    state.settingsOpen ? 'open' : 'closed',
+    JSON.stringify(state.settings),
+    state.busy.hero ? 'hero-busy' : 'hero-idle'
+  ].join('|');
+}
+
+function renderOverlay(force = false) {
+  const key = overlaySignature();
+  if (!force && key === overlayKey) return;
+  overlayKey = key;
+  const overlayRoot = $('overlayRoot');
+  if (overlayRoot) overlayRoot.innerHTML = renderSettings(state);
+}
+
 function render() {
   if (!state.booted) return;
   const app = $('app');
@@ -298,7 +319,7 @@ function render() {
     detailRoot.innerHTML = renderInboxPlaceholder();
   }
 
-  overlayRoot.innerHTML = renderSettings(state);
+  renderOverlay();
 
   const reading = Boolean(active && selectedMessage());
   app.className = 'shell-full mode-full';
@@ -490,7 +511,7 @@ function closeDetail() {
 
 function openSettings() {
   state.settingsOpen = true;
-  render();
+  renderOverlay(true);
   setTimeout(() => {
     const close = document.querySelector('#settingsOverlay [data-action="close-settings"]');
     if (close) close.focus();
@@ -500,7 +521,7 @@ function openSettings() {
 function closeSettings() {
   if (!state.settingsOpen) return;
   state.settingsOpen = false;
-  render();
+  renderOverlay(true);
   const btn = $('settingsBtn');
   if (btn) btn.focus();
 }
@@ -511,6 +532,8 @@ async function toggleSetting(key) {
   if (state.busy[busyKey]) return;
   const next = !state.settings[key];
   setBusy(busyKey, true);
+  const btn = document.querySelector(`#settingsOverlay [data-action="toggle-setting"][data-key="${key}"]`);
+  if (btn) btn.disabled = true;
   try {
     if (key === 'notify' && next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       try {
@@ -523,7 +546,13 @@ async function toggleSetting(key) {
     persistSettings();
   } finally {
     setBusy(busyKey, false);
-    render();
+    // Update the toggle in place instead of re-rendering the whole sheet (no blink).
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.toggle('is-on', next);
+      btn.setAttribute('aria-checked', String(next));
+    }
+    overlayKey = overlaySignature();
   }
 }
 
@@ -620,6 +649,9 @@ async function refreshInbox(button) {
       const fresh = newMessagesSince(result.inbox, result.before);
       if (result.inbox.error) toast(result.inbox.error.message || 'Could not refresh this inbox. Please try again.', 'error', 3800);
       else toast(fresh.length ? `${fresh.length} new message${fresh.length === 1 ? '' : 's'}` : 'Inbox is up to date', 'info', 2200);
+    } else {
+      // pollCurrent() returns null when another check is already running (or the inbox expired).
+      toast('Already checking for new mail — watch this inbox for updates.', 'info', 2400);
     }
   } catch (error) {
     toast(error.message || 'Could not refresh this inbox.', 'error', 3800);
