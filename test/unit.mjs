@@ -35,6 +35,8 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ status: 'success', email }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
   if (u.includes('/api/message-list')) {
+    if (mode === 'messagelistfail') return new Response(JSON.stringify({ status: 'error', message: 'This request is temporarily unavailable' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+    if (mode === 'ratelimit') return new Response(JSON.stringify({ message: 'Too many requests. Please try again shortly.' }), { status: 429, headers: { 'Content-Type': 'application/json' } });
     const body = JSON.parse(init.body || '{}');
     const list = typeof gmailList === 'function' ? gmailList(body.email) : gmailList;
     return new Response(JSON.stringify({ status: 'success', messages: list, message_count: list.length, message_limit: 20 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -63,10 +65,10 @@ await test('bootstrap creates a temp Gmail for a new user, alphanumeric plus-add
   gmailList = [];
   const res = await svc.bootstrap(new Request('http://x/api/bootstrap', { headers: H(UID) }), new URL('http://x/api/bootstrap'));
   assert.equal(res.uid, UID);
-  assert.equal(res.temp.email, 'newbase1+ab12c@gmail.com');
-  assert.equal(res.temp.base, 'newbase1');
-  assert.equal(res.temp.tag, 'ab12c');
-  assert.match(res.temp.email.split('@')[0], /^[a-z0-9]+\+[a-z0-9]+$/);
+  // Our own API issues the complete address: letters+numbers on both sides of the required Gmail "+".
+  assert.match(res.temp.email, /^[a-z0-9]+\+[a-z0-9]+@gmail\.com$/);
+  assert.match(res.temp.base, /^[a-z0-9]+$/);
+  assert.match(res.temp.tag, /^[a-z0-9]+$/);
   assert.ok(res.temp.expiresAt > Date.now() + TEMP_TTL_MS - 10000 && res.temp.expiresAt <= Date.now() + TEMP_TTL_MS + 1000);
   assert.equal(res.temp.messages.length, 0);
   assert.equal(res.tempError, null);
@@ -81,12 +83,14 @@ await test('generate new temp replaces the complete address and deletes the old 
   const user = await svc.resolveUser(new Request('http://x', { headers: H(UID) }));
   const first = await svc.createTempInbox(user);
   const second = await svc.createTempInbox(user);
-  assert.equal(first.email, 'firstbase+aa111@gmail.com');
-  assert.equal(second.email, 'secondbase+bb222@gmail.com');
-  assert.notEqual(second.email, first.email);
+  // Each "Generate new" is a COMPLETE new address from our own API — a fresh base AND a fresh tag.
+  assert.match(first.email, /^[a-z0-9]+\+[a-z0-9]+@gmail\.com$/);
+  assert.match(second.email, /^[a-z0-9]+\+[a-z0-9]+@gmail\.com$/);
+  assert.notEqual(second.email, first.email, 'complete address changes');
+  assert.notEqual(second.base, first.base, 'the base changes too, not only the part after the "+"');
   assert.equal((await svc.getInbox(first.id)), null, 'old inbox deleted');
   const stored = await svc.getTempInboxForUser(user);
-  assert.equal(stored.email, 'secondbase+bb222@gmail.com');
+  assert.equal(stored.email, second.email);
 });
 
 await test('poll brings in a new Gmail message with OTP extracted and unread; second poll is stable', async () => {
@@ -173,18 +177,30 @@ await test('provider rate limit is mapped to HTTP 429 with a readable error', as
   assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
 });
 
-await test('generate temp validation failure retries once then fails cleanly without deleting old inbox', async () => {
+await test('self-generated address is verified; on provider failure it falls back cleanly and replaces the old inbox', async () => {
   const kv = new MemoryKV();
   const svc = new BlipService(kv);
   gmailQueue = ['goodbase+ff666@gmail.com'];
   gmailList = [];
   const user = await svc.resolveUser(new Request('http://x', { headers: H(UID) }));
+  // First generation uses our own self-generated address (the mail service can read it).
   const first = await svc.createTempInbox(user);
-  // Next generation returns base with illegal characters twice -> unsupported, old inbox stays.
-  gmailQueue = ['bad.base+aa111@gmail.com', 'bad.base+bb222@gmail.com'];
-  await assert.rejects(() => svc.createTempInbox(user), (e) => e instanceof HttpError && e.code === 'provider');
-  const still = await svc.getTempInboxForUser(user);
-  assert.equal(still.id, first.id);
+  assert.match(first.email, /^[a-z0-9]+\+[a-z0-9]+@gmail\.com$/);
+  // Make the mail service fail so self-generated addresses cannot be verified -> falls back to the provider generator.
+  mode = 'messagelistfail';
+  let second;
+  try {
+    second = await svc.createTempInbox(user);
+  } finally {
+    mode = 'ok';
+  }
+  // The fallback used the Gmail provider's generator (the queued address), a complete valid address.
+  assert.equal(second.email, 'goodbase+ff666@gmail.com');
+  assert.match(second.base, /^[a-z0-9]+$/);
+  // Old inbox is replaced cleanly; nothing dangles.
+  assert.equal((await svc.getInbox(first.id)), null, 'old inbox deleted');
+  const stored = await svc.getTempInboxForUser(user);
+  assert.equal(stored.email, 'goodbase+ff666@gmail.com');
 });
 
 await test('permanent email: generate, lookup by address, individual inbox, messages kept beyond 24h', async () => {
@@ -250,12 +266,15 @@ await test('temp inboxes are per-user: another uid cannot read or overwrite some
   const inboxA = await svc.createTempInbox(userA);
   const inboxB = await svc.createTempInbox(userB);
   assert.notEqual(inboxA.id, inboxB.id);
-  assert.equal((await svc.getTempInboxForUser(userA)).email, 'userone+aa111@gmail.com');
-  assert.equal((await svc.getTempInboxForUser(userB)).email, 'usertwo+bb222@gmail.com');
+  // Each visitor gets their own complete, unique self-generated address.
+  assert.match(inboxA.email, /^[a-z0-9]+\+[a-z0-9]+@gmail\.com$/);
+  assert.match(inboxB.email, /^[a-z0-9]+\+[a-z0-9]+@gmail\.com$/);
+  assert.notEqual(inboxA.email, inboxB.email);
   // B generating new mail must not remove A's inbox.
+  const aId = inboxA.id;
   gmailQueue = ['usertwo+cc333@gmail.com'];
   await svc.createTempInbox(userB);
-  assert.equal((await svc.getTempInboxForUser(userA)).id, inboxA.id);
+  assert.equal((await svc.getTempInboxForUser(userA)).id, aId);
 });
 
 await test('gmail detail failure keeps the message with a helpful error and retry works', async () => {
