@@ -1,0 +1,17 @@
+{
+  "name": "blip-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Blip — full-stack Next.js temp Gmail & permanent email site with its own API routes.",
+  "scripts": {
+    "dev": "next dev -p 3030",
+    "build": "next build",
+    "start": "next start -p 3030",
+    "test": "node test/unit.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}
