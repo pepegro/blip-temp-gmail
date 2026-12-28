@@ -8,10 +8,10 @@ The UI reuses the existing Blip look and components (`public/app.css`, `public/w
 
 ## Features
 
-- **Own-API generation + Supabase storage.** The Blip API generates the inbox name (letters + numbers only, `lib/generate.js`), creates the inbox record, and stores everything in your **Supabase** database (`blip_kv` table). No third party generates or stores your inboxes; Gmail is only the mail transport that delivers to the `@gmail.com` address.
+- **Own-API generation + Supabase storage.** The Blip API generates the inbox address itself (`lib/generate.js` → `generateFullAddress()`: a fresh letters+numbers **base** and **tag**, letters + numbers only), creates the inbox record, and stores everything in your **Supabase** database (`blip_kv` table). Each self-generated address is verified against the mail service; if the provider does not accept it, the API falls back to the Gmail provider's own generator so "Generate new" never fails. Gmail is only the mail transport that delivers to the `@gmail.com` address — our API owns the naming, uniqueness and lifecycle.
 - **Temp Mail — free, real `@gmail.com`.**
   - First visit reserves a complete Gmail address (`base+tag@gmail.com`, letters and numbers on both sides of the required `+`).
-  - **Generate new** replaces the **whole** address (new base + new tag) and starts a new empty inbox.
+  - **Generate new** replaces the **whole** address — a brand-new base *and* tag, never just the part after the `+` — and starts a new empty inbox. Because every address is freshly and randomly generated, sign-up sites never see it as "already in use".
   - Each address has its own inbox; every visitor gets their own unique address (per-browser `X-Blip-User` id). The temp inbox is stable across reloads.
   - **Messages are kept for 24 hours only**, then deleted automatically; the inbox record expires too.
   - Sign-up codes are extracted automatically with a one-click **Copy code**.
