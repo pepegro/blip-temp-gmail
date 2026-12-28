@@ -1,5 +1,7 @@
 # Blip — Temp Gmail & Permanent Email (Next.js site + API)
 
+**Live site:** https://blip-temp-gmail.vercel.app — **GitHub:** https://github.com/pepegro/blip-temp-gmail
+
 Full-stack Blip: a Next.js 16 website with the complete Blip inbox UI plus its **own API** (Next.js route handlers at `app/api/[[...path]]/route.js`). Deploy the whole folder to Vercel as one project.
 
 The UI reuses the existing Blip look and components (`public/app.css`, `public/web/view-inbox.js`, `view-detail.js`, `icons.js`, `util.js`, `otp.js`, bundled fonts and DOMPurify). Only new features were added: nav tabs, permanent-email search, Generate new, 24h auto-delete, welcome cards.
@@ -96,6 +98,8 @@ Locally data is stored in `blip-web/.data/kv.json` (git-ignored).
    - **GitHub-backed JSON store** — set `GITHUB_DATA_TOKEN` (a token with contents read/write on a private data repo) and `GITHUB_DATA_REPO=<owner>/<repo>` in the project's environment variables. No extra service needed; the API persists its KV document as `kv.json` in that repo.
 
    `lib/server/kv.js` picks whichever is configured (Upstash first, then GitHub, then `/tmp` only as a last resort). Redeploy after adding variables.
+
+   The current production deployment (`blip-temp-gmail`) uses the GitHub-backed store with the private data repository `pepegro/blip-data` (`GITHUB_DATA_TOKEN` + `GITHUB_DATA_REPO` set in the Vercel project). That is what makes permanent inboxes searchable across visitors and serverless instances. For higher traffic, switch to Upstash Redis by connecting it in the Vercel dashboard — no code changes needed.
 
 3. **Open the deployed URL**, allow notifications if you want desktop alerts, and use Temp Mail / Permanent Email from the navbar.
 
