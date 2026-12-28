@@ -8,23 +8,22 @@ The UI reuses the existing Blip look and components (`public/app.css`, `public/w
 
 ## Features
 
-- **Temp Mail (real `@gmail.com`)**
-  - First visit reserves a complete Gmail address via Emailnator (`base+tag@gmail.com`, letters and numbers only on both sides of the required `+`).
-  - **Generate new** replaces the **whole** address (new base + new tag, e.g. `reynsia7+wwyar@gmail.com` → `wipetmp+oa5kl@gmail.com`) and starts a new empty inbox.
-  - Each address has its own inbox; every visitor gets their own unique Gmail address (requests carry a per-browser `X-Blip-User` id).
-  - **Messages are kept for 24 hours only.** Temp mail older than 24h is deleted automatically on the next read/poll, and the inbox itself expires after 24h (the stored record is auto-removed from storage too).
-  - The fixed `@gmail.com` suffix is still shown as a separate locked element.
-  - Sign-up codes are extracted automatically (subject/body, plain or HTML) with a one-click **Copy code**.
-- **Permanent Email (nav tab)**
-  - **Permanent Email** tab in the navbar opens a welcome card with **Generate permanent email**.
-  - Creates a private, token-protected address on a non-Gmail temp domain with its own inbox. Unlike temp mail, its messages are **not** auto-deleted.
-  - Copy email, refresh, code panel and `Generate permanent` (creates another permanent address) work like the rest of Blip.
-- **Search box in the navbar**
-  - Type any permanent email address and press **Open inbox** / Enter — the site loads that permanent inbox (messages, codes, detail view) on the same page. It works from any browser, not only the one that created the address.
-  - Unknown or invalid addresses show a clear error toast.
-  - The last permanent address you opened is remembered per browser and reopened on your next visit.
+- **Own-API generation + Supabase storage.** The Blip API generates the inbox name (letters + numbers only, `lib/generate.js`), creates the inbox record, and stores everything in your **Supabase** database (`blip_kv` table). No third party generates or stores your inboxes; Gmail is only the mail transport that delivers to the `@gmail.com` address.
+- **Temp Mail — free, real `@gmail.com`.**
+  - First visit reserves a complete Gmail address (`base+tag@gmail.com`, letters and numbers on both sides of the required `+`).
+  - **Generate new** replaces the **whole** address (new base + new tag) and starts a new empty inbox.
+  - Each address has its own inbox; every visitor gets their own unique address (per-browser `X-Blip-User` id). The temp inbox is stable across reloads.
+  - **Messages are kept for 24 hours only**, then deleted automatically; the inbox record expires too.
+  - Sign-up codes are extracted automatically with a one-click **Copy code**.
+- **Permanent Email — $1, real `@gmail.com` (nav tab).**
+  - **Permanent Email** tab opens a welcome card with **Generate permanent email**.
+  - Creates a permanent `@gmail.com` address (letters + numbers name) with its own inbox. Unlike temp mail, its messages are **never auto-deleted**.
+  - **$1 one-time**, shown as a UPI QR panel; an admin approves the payment (`POST /api/admin/payments/approve`) and it is marked paid.
+  - `Generate another` creates more permanent addresses; Copy email / refresh / code panel work as usual.
+- **Search box in the navbar.** Type any permanent email address and press **Open inbox** / Enter — the site loads that inbox (messages, codes, detail) on the same page, from any browser. Unknown/invalid addresses show a clear error. The last permanent address you opened is remembered per browser.
+- **Instant switching.** Temp ↔ Permanent tabs switch immediately from a cached inbox with a spinner while the other loads in the background — no flicker, no full reload.
 - **Settings sheet** — switch Temp Mail / Permanent Email, persisted preferences (auto-refresh 5s, desktop notifications, auto-copy new codes), and the list of permanent inboxes you generated in this browser.
-- **Privacy** — temp Gmail addresses come from Emailnator's public Gmail pool upstream (anyone who knows the address can read it there); permanent email uses a private non-Gmail domain and is only reachable by knowing its address. Email HTML is sanitized with DOMPurify plus an inert-DOM pass; remote images are blocked.
+- **Privacy** — email HTML is sanitized with DOMPurify plus an inert-DOM pass; remote images are blocked. Both inbox types use real `@gmail.com` addresses delivered through Gmail.
 
 ## Project layout
 
@@ -35,14 +34,19 @@ blip-web/
 │  ├─ ClientBoot.js              loads DOMPurify + the UI module on the client
 │  ├─ globals.css
 │  └─ api/[[...path]]/route.js   Blip API (GET/POST/OPTIONS) as a Vercel function
-├─ lib/server/
-│  ├─ core.js                    Inboxes, messages, 24h retention, permanent lookup, provider calls
-│  ├─ providers.js               Emailnator + temp-mail.io clients
-│  ├─ otp.js / util.js           OTP extraction, helpers
-│  ├─ http.js                    Routing + CORS for the API
-│  └─ kv.js                      Storage: Upstash Redis / Vercel KV REST, else local JSON file
+├─ lib/
+│  ├─ generate.js                Own name generation (letters + numbers only)
+│  └─ server/
+│     ├─ core.js                 Inboxes, messages, 24h retention, permanent lookup, payments, provider calls
+│     ├─ providers.js            Emailnator + temp-mail.io clients
+│     ├─ otp.js / util.js        OTP extraction, helpers
+│     ├─ http.js                 Routing + CORS for the API
+│     ├─ kv.js                   Storage selection: Supabase → Upstash → GitHub → local file
+│     └─ supabase-kv.js          Supabase (PostgREST) KV adapter
+├─ supabase/schema.sql           blip_kv table + RLS policies (run in the SQL Editor)
+├─ scripts/apply-schema.mjs      Apply the schema with psql/pg
 ├─ public/
-│  ├─ app.css                    Existing Blip styles + new nav/search/welcome styles
+│  ├─ app.css                    Existing Blip styles + new nav/search/welcome/pay styles
 │  ├─ web/                       main.js, view-inbox.js, view-detail.js, icons.js, util.js, otp.js
 │  ├─ fonts/ vendor/ icons/
 ├─ test/unit.mjs                 API unit tests (node test/unit.mjs)
@@ -62,10 +66,13 @@ All JSON. Requests may include `X-Blip-User: <8–64 chars [A-Za-z0-9_-]>`; if m
 | GET/POST | `/api/temp`, `/api/temp/poll` | Poll the current temp inbox (notifies/purges expired mail) |
 | POST | `/api/temp/message` | `{ messageId }` — fetch a Gmail message body + OTP |
 | POST | `/api/temp/read` | `{ messageId }` — mark read |
-| POST | `/api/permanent/generate` | Create a new permanent private inbox for the visitor |
+| POST | `/api/permanent/generate` | Create a new permanent `@gmail.com` inbox for the visitor (+ a pending $1 UPI payment) |
 | GET | `/api/permanent?email=<email>` | Open/poll a permanent inbox by its address |
 | POST | `/api/permanent/poll` | `{ email }` — refresh a permanent inbox |
 | POST | `/api/permanent/read` | `{ email, messageId }` — mark read |
+| POST | `/api/payments/create` | `{ email }` — create a pending $1 UPI payment for a permanent inbox |
+| GET | `/api/payments?email=<email>` | List payments for an address (or the visitor's) |
+| POST | `/api/admin/payments/approve` | `{ id }` + header `X-Blip-Admin: <BLIP_ADMIN_TOKEN>` — mark a payment paid |
 
 Error format: `{ "error": { "message": "...", "code": "rate_limit|unavailable|not_found|invalid_email|..." } }` with a matching HTTP status (400, 404, 410, 429, 502, 503, 504…).
 
@@ -80,7 +87,7 @@ npm run build && npm start   # http://localhost:3030
 npm test           # API unit tests (13)
 ```
 
-Locally data is stored in `blip-web/.data/kv.json` (git-ignored).
+Locally, set `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` (or leave them unset to use the git-ignored `blip-web/.data/kv.json` file). Apply the schema once with `node scripts/apply-schema.mjs` (needs `DATABASE_URL`) or by pasting `supabase/schema.sql` into the Supabase SQL Editor.
 
 ## Deploy on Vercel
 
@@ -94,12 +101,11 @@ Locally data is stored in `blip-web/.data/kv.json` (git-ignored).
    `vercel.json` already selects the Next.js preset, region `sin1` (close to Emailnator), and `maxDuration: 60` for the API function. No build settings need changing — Vercel detects Next.js, `npm run build` produces the static page and the `/api/[[...path]]` serverless function.
 
 2. **Connect durable storage (required for real use).** Vercel functions do not share a persistent filesystem. Pick one of:
-   - **Upstash for Redis / Vercel KV** — in the Vercel dashboard open **Storage / Marketplace → Upstash for Redis** (or **Vercel KV**) and connect a database to this project. Vercel injects `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL` + `KV_REST_API_TOKEN`).
-   - **GitHub-backed JSON store** — set `GITHUB_DATA_TOKEN` (a token with contents read/write on a private data repo) and `GITHUB_DATA_REPO=<owner>/<repo>` in the project's environment variables. No extra service needed; the API persists its KV document as `kv.json` in that repo.
+   - **Supabase** (what this deployment uses) — set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (a `sb_publishable_…`/`sb_secret_…` key) in the project's environment variables, and run `supabase/schema.sql` once in the Supabase SQL Editor (or `node scripts/apply-schema.mjs`). The API persists inboxes, messages and payments in the `blip_kv` table.
+   - **Upstash for Redis / Vercel KV** — connect one from the Vercel dashboard; it injects `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or the `KV_REST_API_*` pair).
+   - **GitHub-backed JSON store** — set `GITHUB_DATA_TOKEN` + `GITHUB_DATA_REPO=<owner>/<repo>`.
 
-   `lib/server/kv.js` picks whichever is configured (Upstash first, then GitHub, then `/tmp` only as a last resort). Redeploy after adding variables.
-
-   The current production deployment (`blip-temp-gmail`) uses the GitHub-backed store with the private data repository `pepegro/blip-data` (`GITHUB_DATA_TOKEN` + `GITHUB_DATA_REPO` set in the Vercel project). That is what makes permanent inboxes searchable across visitors and serverless instances. For higher traffic, switch to Upstash Redis by connecting it in the Vercel dashboard — no code changes needed.
+   `lib/server/kv.js` picks the first configured store (Supabase → Upstash → GitHub → `/tmp` as a last resort). Redeploy after adding variables. The current production deployment uses Supabase, which is what makes permanent inboxes searchable across visitors and serverless instances.
 
 3. **Open the deployed URL**, allow notifications if you want desktop alerts, and use Temp Mail / Permanent Email from the navbar.
 
