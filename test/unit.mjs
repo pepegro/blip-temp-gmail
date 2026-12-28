@@ -191,22 +191,29 @@ await test('permanent email: generate, lookup by address, individual inbox, mess
   const kv = new MemoryKV();
   const svc = new BlipService(kv);
   privateMessages = [];
+  gmailQueue = ['permmail+perm1@gmail.com'];
+  gmailList = [];
+  gmailDetail = null;
   const user = await svc.resolveUser(new Request('http://x', { headers: H(UID) }));
   const inbox = await svc.createPermanent(user);
   assert.equal(inbox.kind, 'permanent');
-  assert.equal(inbox.email, 'perm1abcdef@ruutukf.com');
+  assert.equal(inbox.email, 'permmail+perm1@gmail.com');
   assert.equal(inbox.expiresAt, null);
+  assert.equal(inbox.priceUsd, 1);
+  assert.match(inbox.name, /^[a-z0-9]+$/);
   assert.equal(inbox.messages.length, 0);
   // Another visitor (different user id) searches by the permanent address.
   const otherUser = await svc.resolveUser(new Request('http://x', { headers: H('other-user-9999') }));
-  privateMessages = [{ id: 'pm_1', from: 'Security Team <sec@example.test>', subject: 'Your verification code is 775522', created_at: new Date().toISOString(), body_html: '<p>Your verification code is <b>775522</b>.</p>', body_text: 'Your verification code is 775522.', attachments: [] }];
-  const found = await svc.syncPermanentByEmail('PERM1ABCDEF@RUUTUKF.COM');
+  const nowSec = Math.floor(Date.now() / 1000);
+  gmailList = [{ id: 'gm_1', from: 'Security Team <sec@example.test>', subject: 'Your verification code is 775522', timestamp: nowSec, time_ago: 'Just now' }];
+  gmailDetail = { id: 'detail_1', from: 'Security Team <sec@example.test>', subject: 'Your verification code is 775522', date: nowSec, content: '<p>Your verification code is <b>775522</b>.</p>' };
+  const found = await svc.syncPermanentByEmail('PERMMAIL+PERM1@GMAIL.COM');
   assert.equal(found.id, inbox.id);
   assert.equal(found.messages.length, 1);
   assert.equal(found.messages[0].otp, '775522');
   assert.equal(found.messages[0].read, false);
   // Move the message timestamp 3 days back, poll with empty provider response -> still kept (no 24h deletion for permanent).
-  privateMessages = [];
+  gmailList = [];
   const stored = await svc.getInbox(inbox.id);
   stored.messages[0].receivedAt = Date.now() - 3 * TEMP_TTL_MS;
   stored.messages[0].timestamp = Date.now() - 3 * TEMP_TTL_MS;
@@ -261,6 +268,7 @@ await test('gmail detail failure keeps the message with a helpful error and retr
   await svc.pollTemp(user);
   const nowSec = Math.floor(Date.now() / 1000);
   gmailList = [{ id: 'r1', from: 'Bank <bank@example.test>', subject: 'Your code', timestamp: nowSec }];
+  gmailDetail = null; // use the default detail content (code 482913) for this test
   mode = 'detailfail';
   let inbox = await svc.pollTemp(user);
   mode = 'ok';

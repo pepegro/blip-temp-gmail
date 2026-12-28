@@ -24,11 +24,14 @@ const state = {
   tempError: '',
   permanent: null,
   permanentError: '',
+  payment: null,
   savedPermanents: [],
   selectedId: null,
   filter: 'all',
   settings: { autoRefresh: true, notify: true, autoCopy: false },
   settingsOpen: false,
+  modeLoading: false,
+  modeLoadingFor: null,
   busy: {},
   polling: false,
   detailLoading: false,
@@ -220,6 +223,7 @@ function buildView() {
     },
     filter: state.filter,
     busy: state.busy,
+    payment: state.payment,
     selectedId: state.selectedId,
     detailLoading: state.detailLoading,
     detailError: state.detailError,
@@ -322,7 +326,9 @@ function render() {
   document.querySelectorAll('.nav-tab').forEach((tab) => {
     const on = tab.dataset.mode === state.mode;
     tab.classList.toggle('is-active', on);
+    tab.classList.toggle('is-loading', on && state.modeLoading);
     tab.setAttribute('aria-current', on ? 'page' : 'false');
+    tab.setAttribute('aria-busy', String(Boolean(on && state.modeLoading)));
   });
 
   if (active) {
@@ -388,6 +394,7 @@ async function generatePermanent() {
   try {
     const data = await api('/api/permanent/generate', { method: 'POST' });
     setInbox('permanent', data.inbox);
+    state.payment = data.payment || null;
     state.permanentError = '';
     if (Array.isArray(data.savedPermanents)) state.savedPermanents = data.savedPermanents;
     state.mode = 'permanent';
@@ -406,16 +413,16 @@ async function generatePermanent() {
   }
 }
 
-async function openPermanent(email) {
+async function openPermanent(email, { fromTabSwitch = false } = {}) {
   const target = String(email || '').trim().toLowerCase();
   if (!target) {
-    toast('Enter a permanent email address to search.', 'error', 3000);
+    if (!fromTabSwitch) toast('Enter a permanent email address to search.', 'error', 3000);
     return false;
   }
   const data = await api(`/api/permanent?email=${encodeURIComponent(target)}`);
   setInbox('permanent', data.inbox);
   state.permanentError = '';
-  state.mode = 'permanent';
+  if (!fromTabSwitch) state.mode = 'permanent';
   state.selectedId = null;
   state.detailError = '';
   state.detailLoading = false;
@@ -621,22 +628,50 @@ async function toggleSetting(key) {
 
 function setMode(mode, { fromSettings = false } = {}) {
   if (mode !== 'temp' && mode !== 'permanent') return;
+  if (fromSettings) state.settingsOpen = false;
+
+  // Switch immediately to the cached inbox for this mode — no waiting on the network.
+  const cached = currentInbox();
   state.mode = mode;
   state.selectedId = null;
   state.detailError = '';
   state.detailLoading = false;
   state.detailToken += 1;
-  if (fromSettings) state.settingsOpen = false;
+  state.modeLoading = !cached;
   render();
-  if (mode === 'permanent' && !state.permanent) {
-    const remembered = lastPermanentEmail();
-    if (remembered) {
-      openPermanent(remembered)
-        .then(() => render())
-        .catch(() => {
-          // The remembered address may have been removed upstream; keep the welcome screen.
-        });
+
+  // Load the target inbox in the background when it is not cached yet.
+  if (!cached) loadInboxForMode(mode);
+}
+
+async function loadInboxForMode(mode) {
+  if (state.modeLoadingFor === mode) return;
+  state.modeLoadingFor = mode;
+  try {
+    if (mode === 'permanent' && !state.permanent) {
+      const remembered = lastPermanentEmail();
+      if (remembered) {
+        try {
+          await openPermanent(remembered, { fromTabSwitch: true });
+        } catch {
+          // The remembered address may be gone; keep the welcome screen.
+        }
+      }
+    } else if (mode === 'temp' && !state.temp) {
+      try {
+        const data = await api('/api/temp');
+        if (data?.inbox) {
+          state.temp = data.inbox;
+          state.tempError = '';
+        }
+      } catch {
+        // Bootstrap already reported the failure; the welcome screen shows it.
+      }
     }
+  } finally {
+    state.modeLoading = false;
+    state.modeLoadingFor = null;
+    if (state.mode === mode) render();
   }
 }
 
@@ -761,6 +796,12 @@ document.addEventListener('click', (event) => {
       break;
     case 'copy-otp':
       copyCode(trigger, trigger.dataset.code || '');
+      break;
+    case 'copy-upi':
+      copyText(trigger.dataset.vpa || '').then((ok) => {
+        if (ok) toast('UPI ID copied', 'info', 2200);
+        else toast("Couldn't reach the clipboard. Copy the UPI ID manually.", 'error');
+      });
       break;
     case 'set-filter':
       setFilter(trigger.dataset.filter);

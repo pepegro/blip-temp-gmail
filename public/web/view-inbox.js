@@ -161,27 +161,47 @@ function renderPermanentHero(state, active) {
   const busy = Boolean(state.busy?.hero);
   const local = active.email.split('@')[0] || active.email;
   const domain = active.email.split('@')[1] || '';
+  const payment = state.payment;
+  const paymentBlock = payment
+    ? `<div class="pay-panel" role="group" aria-label="Pay for this permanent email">
+        <div class="pay-head">
+          <span class="pay-title">${icon('creditCard', 13)} $1 — one-time, permanent email</span>
+          <span class="pay-status ${payment.status === 'paid' ? 'is-paid' : ''}">${payment.status === 'paid' ? 'Paid' : 'Awaiting payment'}</span>
+        </div>
+        <div class="pay-body">
+          <img class="pay-qr" src="${esc(payment.qrDataUrl || '')}" alt="UPI QR code for ${esc(payment.email || '')}" width="110" height="110" />
+          <div class="pay-copy">
+            <div class="pay-line">Pay <strong>$1 (₹${esc(String(payment.amountInr ?? 90))})</strong> over UPI, then we approve it.</div>
+            <div class="pay-line pay-mono">UPI ID: ${esc(payment.vpa || '')}</div>
+            <div class="pay-line pay-mono">Note: ${esc(payment.note || '')}</div>
+            <button type="button" class="btn btn-ghost btn-xs" data-action="copy-upi" data-vpa="${esc(payment.vpa || '')}">${icon('copy', 11)} Copy UPI ID</button>
+          </div>
+        </div>
+      </div>`
+    : '';
+
   return `<section class="hero" aria-label="Your permanent email address">
     <div class="hero-top">
       <span class="eyebrow">Your permanent address</span>
-      <span class="hero-chip is-private"><span class="mini-dot"></span>Permanent inbox</span>
+      <span class="hero-chip"><span class="mini-dot"></span>Permanent · Gmail</span>
     </div>
     <div class="address-row">
       <div class="address-display${String(active.email || '').length > 30 ? ' is-long' : ''}" data-address="${esc(active.email)}">
-        <span class="local" data-local>${esc(local)}</span><span class="suffix">@${esc(domain)}</span>
+        <span class="local" data-local>${esc(local)}</span><span class="suffix">@gmail.com</span>
       </div>
     </div>
     <div class="hero-meta">
-      <span>${icon('lock', 12)} Private inbox — not a public feed</span>
+      <span>${icon('mail', 12)} Real @gmail.com address, letters + numbers</span>
       <span>${icon('archive', 12)} Permanent — messages are kept until deleted</span>
     </div>
+    ${paymentBlock}
     <div class="hero-actions">
       <button type="button" class="btn btn-light" data-action="copy-address">
         <span class="label-default">${icon('copy', 14)} Copy email</span>
         <span class="label-copied">${icon('check', 14)} Copied</span>
       </button>
       <button type="button" class="btn btn-glass" data-action="generate-permanent" ${busy ? 'disabled' : ''}>
-        ${busy ? '<span class="spinner"></span> Generating…' : `${icon('plus', 14)} Generate permanent`}
+        ${busy ? '<span class="spinner"></span> Generating…' : `${icon('plus', 14)} Generate another`}
       </button>
     </div>
     <div class="hero-note">${icon('info', 12)} Use the search box above to reopen this inbox from any device: <strong>${esc(active.email)}</strong></div>
@@ -211,10 +231,10 @@ function renderPermanentWelcome(state, error) {
   return `<section class="hero hero--welcome" aria-label="Generate a permanent email address">
     <div class="hero-top">
       <span class="eyebrow">Permanent email</span>
-      <span class="hero-chip is-private"><span class="mini-dot"></span>Permanent inbox</span>
+      <span class="hero-chip"><span class="mini-dot"></span>Permanent · Gmail</span>
     </div>
-    <h2 class="welcome-title">An address that stays yours</h2>
-    <p class="welcome-copy">Generate a private permanent email with its own inbox. Unlike temp mail, its messages are not auto-deleted. Reopen it anytime by typing the address into the search bar above.</p>
+    <h2 class="welcome-title">An address that stays yours — $1</h2>
+    <p class="welcome-copy">Generate a permanent @gmail.com address (letters + numbers only) with its own inbox. Unlike temp mail, its messages are never auto-deleted. Pay $1 over UPI and it is yours to keep; reopen it anytime by typing the address into the search bar above.</p>
     ${error ? `<div class="hero-welcome-error" role="alert">${icon('alert', 14)} ${esc(error)}</div>` : ''}
     <div class="hero-actions">
       <button type="button" class="btn btn-light" data-action="generate-permanent" ${busy ? 'disabled' : ''}>
@@ -233,11 +253,12 @@ export function renderHero(state) {
   const active = snapshot?.active;
   if (!active) return '';
   const now = Number(snapshot.now || Date.now());
-  const expired = active.provider === 'gmail' && active.expiresAt && now >= Number(active.expiresAt);
-  if (active.provider === 'gmail') {
-    return renderGmailHero(state, active, gmailParts(active), expired);
+  // Temp and permanent inboxes are both Gmail now; tell them apart by kind.
+  if (active.kind === 'permanent') {
+    return renderPermanentHero(state, active);
   }
-  return renderPermanentHero(state, active);
+  const expired = active.expiresAt && now >= Number(active.expiresAt);
+  return renderGmailHero(state, active, gmailParts(active), expired);
 }
 
 function relativeChecked(lastSync, now) {
@@ -291,7 +312,9 @@ export function renderInbox(state) {
   const filter = state.filter === 'codes' ? 'codes' : 'all';
   const visible = filter === 'codes' ? codes : all;
   const providerLabel = active.provider === 'gmail'
-    ? 'Gmail · individual inbox · auto-deletes in 24h'
+    ? active.kind === 'permanent'
+      ? 'Permanent email · @gmail.com · messages kept until deleted'
+      : 'Gmail · individual inbox · auto-deletes in 24h'
     : 'Permanent email · private inbox · not @gmail.com';
 
   let statusClass = '';
@@ -378,7 +401,7 @@ export function renderInbox(state) {
 
 export function renderLegal(active) {
   if (active?.kind === 'permanent') {
-    return `${icon('shield', 13)}<span><strong>Private inbox.</strong> Keep this address to yourself — anyone who knows it can open its inbox from the search box. It is not a Gmail address.</span>`;
+    return `${icon('shield', 13)}<span><strong>Permanent email — $1.</strong> Kept in your Supabase database until deleted. Anyone who knows the address can open its inbox from the search box.</span>`;
   }
-  return `${icon('shield', 13)}<span><strong>Temp Gmail.</strong> Addresses come from Emailnator's public Gmail pool: anyone who knows the address can view its mail upstream. Don't use it for banking, work, or accounts you want to keep.</span>`;
+  return `${icon('shield', 13)}<span><strong>Temp Gmail — free.</strong> Generated and stored by our own API; messages auto-delete after 24 hours. Don't use it for banking, work, or accounts you want to keep.</span>`;
 }
