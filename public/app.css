@@ -925,6 +925,16 @@ svg {
 .filter-btn.is-active .fcount {
   color: var(--muted);
 }
+.inbox-refresh-btn {
+  margin-left: 4px;
+}
+.inbox-refresh-btn.is-busy svg {
+  animation: spin 0.8s linear infinite;
+}
+.inbox-refresh-btn:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
 
 .inbox-subline {
   display: flex;

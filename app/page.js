@@ -21,29 +21,13 @@ export default function HomePage() {
             <span id="brandLogo" />
             <div className="brand-copy">
               <div className="brand-name">Blip<span className="dot">.</span></div>
-              <div className="brand-sub">Temp Gmail &amp; permanent email</div>
+              <div className="brand-sub">Temp Gmail inbox</div>
             </div>
           </div>
 
           <nav className="site-nav" aria-label="Email type">
             <button type="button" className="nav-tab is-active" data-action="set-mode" data-mode="temp" aria-current="page">Temp Mail</button>
-            <button type="button" className="nav-tab" data-action="set-mode" data-mode="permanent">Permanent Email</button>
           </nav>
-
-          <form className="site-search" id="permSearchForm" role="search">
-            <span className="site-search-icon" id="searchIcon" aria-hidden="true" />
-            <input
-              id="permSearchInput"
-              name="email"
-              type="search"
-              placeholder="Search permanent email…"
-              aria-label="Search permanent email"
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-            <button type="submit" className="btn btn-soft btn-xs" id="permSearchBtn">Open inbox</button>
-          </form>
 
           <div className="topbar-actions">
             <button type="button" className="icon-btn" id="refreshBtn" data-action="refresh" title="Check for new mail" aria-label="Check for new mail" />

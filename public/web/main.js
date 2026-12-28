@@ -11,7 +11,6 @@ const POLL_MS = 5000;
 const LS = {
   uid: 'blip.uid',
   settings: 'blip.settings',
-  permanentEmail: 'blip.permanentEmail',
   filter: 'blip.filter'
 };
 
@@ -22,16 +21,11 @@ const state = {
   mode: 'temp',
   temp: null,
   tempError: '',
-  permanent: null,
-  permanentError: '',
-  payment: null,
-  savedPermanents: [],
   selectedId: null,
   filter: 'all',
   settings: { autoRefresh: true, notify: true, autoCopy: false },
   settingsOpen: false,
   modeLoading: false,
-  modeLoadingFor: null,
   busy: {},
   polling: false,
   detailLoading: false,
@@ -95,28 +89,6 @@ function loadFilterPreference() {
   }
 }
 
-function rememberPermanent(email) {
-  try {
-    if (email) {
-      localStorage.setItem(LS.permanentEmail, email);
-      state.lastPermanentEmail = email;
-    } else {
-      localStorage.removeItem(LS.permanentEmail);
-      state.lastPermanentEmail = '';
-    }
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-function lastPermanentEmail() {
-  try {
-    return localStorage.getItem(LS.permanentEmail) || '';
-  } catch {
-    return '';
-  }
-}
-
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
@@ -176,17 +148,12 @@ function setBusy(key, value) {
 }
 
 function currentInbox() {
-  return state.mode === 'temp' ? state.temp : state.permanent;
+  return state.temp;
 }
 
-function setInbox(kind, inbox) {
-  if (kind === 'temp') {
-    state.temp = inbox || null;
-    if (inbox) state.tempError = '';
-  } else {
-    state.permanent = inbox || null;
-    if (inbox) state.permanentError = '';
-  }
+function setInbox(_kind, inbox) {
+  state.temp = inbox || null;
+  if (inbox) state.tempError = '';
 }
 
 function selectedMessage() {
@@ -223,7 +190,6 @@ function buildView() {
     },
     filter: state.filter,
     busy: state.busy,
-    payment: state.payment,
     selectedId: state.selectedId,
     detailLoading: state.detailLoading,
     detailError: state.detailError,
@@ -287,25 +253,14 @@ function flashCopied(button) {
 // Render
 // ---------------------------------------------------------------------------
 
-function renderPermanentPlaceholder(mode) {
-  if (mode === 'temp') {
-    return `<div class="detail-empty">
-      <h2>Your inbox, in focus</h2>
-      <p>Pick a message on the left to read it here. When a verification email arrives, Blip lifts the code out so you can copy it in one click.</p>
-      <div class="tip-row">
-        <span class="tip-chip">${icon('key', 13)} Codes found automatically</span>
-        <span class="tip-chip">${icon('shield', 13)} Remote images blocked</span>
-        <span class="tip-chip">${icon('clock', 13)} Temp messages auto-delete after 24h</span>
-      </div>
-    </div>`;
-  }
+function renderInboxPlaceholder() {
   return `<div class="detail-empty">
-    <h2>Permanent inbox, searchable anytime</h2>
-    <p>Generate a permanent email on the left, or type an existing permanent address into the search bar above. Its inbox opens right here and its messages are kept until deleted.</p>
+    <h2>Your inbox, in focus</h2>
+    <p>Pick a message on the left to read it here. When a verification email arrives, Blip lifts the code out so you can copy it in one click.</p>
     <div class="tip-row">
-      <span class="tip-chip">${icon('lock', 13)} Private non-Gmail inbox</span>
-      <span class="tip-chip">${icon('search', 13)} Reopen by email address</span>
-      <span class="tip-chip">${icon('archive', 13)} Messages never auto-delete</span>
+      <span class="tip-chip">${icon('key', 13)} Codes found automatically</span>
+      <span class="tip-chip">${icon('shield', 13)} Remote images blocked</span>
+      <span class="tip-chip">${icon('clock', 13)} Temp messages auto-delete after 24h</span>
     </div>
   </div>`;
 }
@@ -335,21 +290,18 @@ function render() {
     heroRoot.innerHTML = renderHero(view);
     inboxRoot.innerHTML = renderInbox(view);
     legalRoot.innerHTML = renderLegal(active);
-    const hasSelection = Boolean(state.selectedId && (active.messages || []).some((m) => m.id === state.selectedId));
-    detailRoot.innerHTML = state.mode === 'permanent' && !hasSelection
-      ? renderPermanentPlaceholder('permanent')
-      : renderDetail(view, { isPopup: false });
+    detailRoot.innerHTML = renderDetail(view, { isPopup: false });
   } else {
-    heroRoot.innerHTML = renderWelcome({ ...view, tempError: state.tempError, permanentError: state.permanentError }, state.mode);
+    heroRoot.innerHTML = renderWelcome({ ...view, tempError: state.tempError }, state.mode);
     inboxRoot.innerHTML = '';
     legalRoot.innerHTML = renderLegal(null);
-    detailRoot.innerHTML = renderPermanentPlaceholder(state.mode);
+    detailRoot.innerHTML = renderInboxPlaceholder();
   }
 
   overlayRoot.innerHTML = renderSettings(state);
 
   const reading = Boolean(active && selectedMessage());
-  app.className = `shell-full mode-full${state.mode === 'permanent' ? ' mode-permanent' : ''}`;
+  app.className = 'shell-full mode-full';
   app.classList.toggle('is-reading', reading && state.compact);
 
   const refreshBtn = $('refreshBtn');
@@ -387,51 +339,6 @@ async function generateTemp() {
   }
 }
 
-async function generatePermanent() {
-  if (state.busy.hero) return;
-  setBusy('hero', 'permanent');
-  render();
-  try {
-    const data = await api('/api/permanent/generate', { method: 'POST' });
-    setInbox('permanent', data.inbox);
-    state.payment = data.payment || null;
-    state.permanentError = '';
-    if (Array.isArray(data.savedPermanents)) state.savedPermanents = data.savedPermanents;
-    state.mode = 'permanent';
-    state.selectedId = null;
-    state.detailError = '';
-    state.detailLoading = false;
-    state.detailToken += 1;
-    rememberPermanent(data.inbox.email);
-    toast('Permanent email ready', 'ok');
-  } catch (error) {
-    if (state.mode === 'permanent' && !state.permanent) state.permanentError = error.message || 'Could not generate a permanent email right now.';
-    toast(error.message || 'Could not generate a permanent email right now.', 'error', 4200);
-  } finally {
-    setBusy('hero', false);
-    render();
-  }
-}
-
-async function openPermanent(email, { fromTabSwitch = false } = {}) {
-  const target = String(email || '').trim().toLowerCase();
-  if (!target) {
-    if (!fromTabSwitch) toast('Enter a permanent email address to search.', 'error', 3000);
-    return false;
-  }
-  const data = await api(`/api/permanent?email=${encodeURIComponent(target)}`);
-  setInbox('permanent', data.inbox);
-  state.permanentError = '';
-  if (!fromTabSwitch) state.mode = 'permanent';
-  state.selectedId = null;
-  state.detailError = '';
-  state.detailLoading = false;
-  state.detailToken += 1;
-  state.settingsOpen = false;
-  rememberPermanent(data.inbox.email);
-  return true;
-}
-
 function newMessagesSince(inbox, beforeMap) {
   return (inbox?.messages || []).filter((m) => !beforeMap.has(m.id));
 }
@@ -466,11 +373,8 @@ async function pollCurrent() {
   state.polling = true;
   try {
     const before = new Map((active.messages || []).map((m) => [m.id, m]));
-    const data = state.mode === 'temp'
-      ? await api('/api/temp/poll', { method: 'POST' })
-      : await api('/api/permanent/poll', { method: 'POST', body: { email: active.email } });
-    if (state.mode === 'temp') state.temp = data.inbox;
-    else state.permanent = data.inbox;
+    const data = await api('/api/temp/poll', { method: 'POST' });
+    state.temp = data.inbox;
     announceFresh(data.inbox, before);
     return { inbox: data.inbox, before };
   } finally {
@@ -493,8 +397,7 @@ async function silentPoll() {
 async function refreshManual() {
   if (state.busy.refresh) return;
   if (!currentInbox()) {
-    if (state.mode === 'temp') await generateTemp();
-    else await generatePermanent();
+    await generateTemp();
     return;
   }
   setBusy('refresh', true);
@@ -545,17 +448,15 @@ function openMessage(id) {
 
   if (!message.read) {
     message.read = true;
-    const call = state.mode === 'temp'
-      ? api('/api/temp/read', { method: 'POST', body: { messageId: id } })
-      : api('/api/permanent/read', { method: 'POST', body: { email: active.email, messageId: id } });
     const activeId = active.id;
-    call.then((data) => {
-      if (state.mode === 'temp' && state.temp?.id === activeId) state.temp = data.inbox;
-      else if (state.mode === 'permanent' && state.permanent?.id === activeId) state.permanent = data.inbox;
-    }).catch(() => {});
+    api('/api/temp/read', { method: 'POST', body: { messageId: id } })
+      .then((data) => {
+        if (state.temp?.id === activeId) state.temp = data.inbox;
+      })
+      .catch(() => {});
   }
 
-  const needsDetail = state.mode === 'temp' && !message.detailLoaded;
+  const needsDetail = !message.detailLoaded;
   state.detailLoading = needsDetail;
   state.detailToken += 1;
   render();
@@ -627,51 +528,26 @@ async function toggleSetting(key) {
 }
 
 function setMode(mode, { fromSettings = false } = {}) {
-  if (mode !== 'temp' && mode !== 'permanent') return;
+  if (mode !== 'temp') return;
   if (fromSettings) state.settingsOpen = false;
-
-  // Switch immediately to the cached inbox for this mode — no waiting on the network.
-  const cached = currentInbox();
-  state.mode = mode;
-  state.selectedId = null;
-  state.detailError = '';
-  state.detailLoading = false;
-  state.detailToken += 1;
-  state.modeLoading = !cached;
+  state.mode = 'temp';
   render();
-
-  // Load the target inbox in the background when it is not cached yet.
-  if (!cached) loadInboxForMode(mode);
 }
 
 async function loadInboxForMode(mode) {
-  if (state.modeLoadingFor === mode) return;
-  state.modeLoadingFor = mode;
+  if (mode !== 'temp' || state.temp) return;
+  state.modeLoading = true;
   try {
-    if (mode === 'permanent' && !state.permanent) {
-      const remembered = lastPermanentEmail();
-      if (remembered) {
-        try {
-          await openPermanent(remembered, { fromTabSwitch: true });
-        } catch {
-          // The remembered address may be gone; keep the welcome screen.
-        }
-      }
-    } else if (mode === 'temp' && !state.temp) {
-      try {
-        const data = await api('/api/temp');
-        if (data?.inbox) {
-          state.temp = data.inbox;
-          state.tempError = '';
-        }
-      } catch {
-        // Bootstrap already reported the failure; the welcome screen shows it.
-      }
+    const data = await api('/api/temp');
+    if (data?.inbox) {
+      state.temp = data.inbox;
+      state.tempError = '';
     }
+  } catch {
+    // Bootstrap already reported the failure; the welcome screen shows it.
   } finally {
     state.modeLoading = false;
-    state.modeLoadingFor = null;
-    if (state.mode === mode) render();
+    if (state.mode === 'temp') render();
   }
 }
 
@@ -729,36 +605,27 @@ async function copyCode(button, code) {
   toast(`Code ${code} copied`, 'info');
 }
 
-async function handleSearchSubmit(event) {
-  event.preventDefault();
-  if (state.busy.search) return;
-  const input = $('permSearchInput');
-  const button = $('permSearchBtn');
-  const email = String(input?.value || '').trim().toLowerCase();
-  if (!email) {
-    toast('Enter a permanent email address to search.', 'error', 3000);
-    if (input) input.focus();
+// Extra inbox-only refresh: reloads just the message list without touching anything else.
+async function refreshInbox(button) {
+  if (state.busy.refreshInbox) return;
+  if (!currentInbox()) {
+    toast('Generate a Gmail address first, then refresh its inbox.', 'info', 2600);
     return;
   }
-  setBusy('search', true);
-  if (button) {
-    button.disabled = true;
-    button.innerHTML = '<span class="spinner"></span> Opening…';
-  }
+  setBusy('refreshInbox', true);
+  if (button) button.classList.add('is-busy');
   try {
-    const ok = await openPermanent(email);
-    if (ok) {
-      if (input) input.value = '';
-      toast('Permanent inbox opened', 'info');
+    const result = await pollCurrent();
+    if (result) {
+      const fresh = newMessagesSince(result.inbox, result.before);
+      if (result.inbox.error) toast(result.inbox.error.message || 'Could not refresh this inbox. Please try again.', 'error', 3800);
+      else toast(fresh.length ? `${fresh.length} new message${fresh.length === 1 ? '' : 's'}` : 'Inbox is up to date', 'info', 2200);
     }
   } catch (error) {
-    toast(error.message || 'No permanent inbox was found for that email address.', 'error', 4200);
+    toast(error.message || 'Could not refresh this inbox.', 'error', 3800);
   } finally {
-    setBusy('search', false);
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Open inbox';
-    }
+    setBusy('refreshInbox', false);
+    if (button) button.classList.remove('is-busy');
     render();
   }
 }
@@ -780,28 +647,11 @@ document.addEventListener('click', (event) => {
     case 'generate-temp':
       generateTemp();
       break;
-    case 'generate-permanent':
-      generatePermanent();
-      break;
-    case 'open-permanent':
-      openPermanent(trigger.dataset.email || '')
-        .then(() => {
-          toast('Permanent inbox opened', 'info');
-          render();
-        })
-        .catch((error) => toast(error.message || 'Could not open that permanent inbox.', 'error', 4200));
-      break;
     case 'copy-address':
       copyAddress(trigger);
       break;
     case 'copy-otp':
       copyCode(trigger, trigger.dataset.code || '');
-      break;
-    case 'copy-upi':
-      copyText(trigger.dataset.vpa || '').then((ok) => {
-        if (ok) toast('UPI ID copied', 'info', 2200);
-        else toast("Couldn't reach the clipboard. Copy the UPI ID manually.", 'error');
-      });
       break;
     case 'set-filter':
       setFilter(trigger.dataset.filter);
@@ -818,6 +668,9 @@ document.addEventListener('click', (event) => {
     case 'refresh':
       refreshManual();
       break;
+    case 'refresh-inbox':
+      refreshInbox(trigger);
+      break;
     case 'open-settings':
       openSettings();
       break;
@@ -830,10 +683,6 @@ document.addEventListener('click', (event) => {
     default:
       break;
   }
-});
-
-document.addEventListener('submit', (event) => {
-  if (event.target?.id === 'permSearchForm') handleSearchSubmit(event);
 });
 
 document.addEventListener('keydown', (event) => {
@@ -869,8 +718,6 @@ function setupChrome() {
   if (refreshBtn) refreshBtn.innerHTML = icon('refresh', 18);
   const settingsBtn = $('settingsBtn');
   if (settingsBtn) settingsBtn.innerHTML = icon('sliders', 18);
-  const searchIcon = $('searchIcon');
-  if (searchIcon) searchIcon.innerHTML = icon('search', 15);
   const fatalRetry = $('fatalRetry');
   if (fatalRetry) fatalRetry.addEventListener('click', boot);
 }
@@ -885,18 +732,10 @@ async function boot() {
   state.booted = false;
 
   try {
-    const remembered = lastPermanentEmail();
-    let path = '/api/bootstrap';
-    if (remembered) path += `?permanent=${encodeURIComponent(remembered)}`;
-    const data = await api(path);
+    const data = await api('/api/bootstrap');
 
     state.temp = data.temp || null;
     state.tempError = data.tempError?.message || '';
-    state.permanent = data.permanent || null;
-    state.permanentError = data.permanentError?.message || '';
-    if (data.permanent?.email) rememberPermanent(data.permanent.email);
-    else if (remembered && !data.permanent) rememberPermanent('');
-    state.savedPermanents = Array.isArray(data.savedPermanents) ? data.savedPermanents : [];
     state.mode = 'temp';
 
     state.booted = true;

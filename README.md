@@ -1,10 +1,10 @@
-# Blip — Temp Gmail & Permanent Email (Next.js site + API)
+# Blip — Temp Gmail Inbox (Next.js site + API)
 
 **Live site:** https://blip-temp-gmail.vercel.app — **GitHub:** https://github.com/pepegro/blip-temp-gmail
 
 Full-stack Blip: a Next.js 16 website with the complete Blip inbox UI plus its **own API** (Next.js route handlers at `app/api/[[...path]]/route.js`). Deploy the whole folder to Vercel as one project.
 
-The UI reuses the existing Blip look and components (`public/app.css`, `public/web/view-inbox.js`, `view-detail.js`, `icons.js`, `util.js`, `otp.js`, bundled fonts and DOMPurify). Only new features were added: nav tabs, permanent-email search, Generate new, 24h auto-delete, welcome cards.
+The UI reuses the existing Blip look and components (`public/app.css`, `public/web/view-inbox.js`, `view-detail.js`, `icons.js`, `util.js`, `otp.js`, bundled fonts and DOMPurify). Only new features were added: Generate new, 24h auto-delete, welcome cards, and an inbox-only refresh button.
 
 ## Features
 
@@ -15,15 +15,9 @@ The UI reuses the existing Blip look and components (`public/app.css`, `public/w
   - Each address has its own inbox; every visitor gets their own unique address (per-browser `X-Blip-User` id). The temp inbox is stable across reloads.
   - **Messages are kept for 24 hours only**, then deleted automatically; the inbox record expires too.
   - Sign-up codes are extracted automatically with a one-click **Copy code**.
-- **Permanent Email — $1, real `@gmail.com` (nav tab).**
-  - **Permanent Email** tab opens a welcome card with **Generate permanent email**.
-  - Creates a permanent `@gmail.com` address (letters + numbers name) with its own inbox. Unlike temp mail, its messages are **never auto-deleted**.
-  - **$1 one-time**, shown as a UPI QR panel; an admin approves the payment (`POST /api/admin/payments/approve`) and it is marked paid.
-  - `Generate another` creates more permanent addresses; Copy email / refresh / code panel work as usual.
-- **Search box in the navbar.** Type any permanent email address and press **Open inbox** / Enter — the site loads that inbox (messages, codes, detail) on the same page, from any browser. Unknown/invalid addresses show a clear error. The last permanent address you opened is remembered per browser.
-- **Instant switching.** Temp ↔ Permanent tabs switch immediately from a cached inbox with a spinner while the other loads in the background — no flicker, no full reload.
-- **Settings sheet** — switch Temp Mail / Permanent Email, persisted preferences (auto-refresh 5s, desktop notifications, auto-copy new codes), and the list of permanent inboxes you generated in this browser.
-- **Privacy** — email HTML is sanitized with DOMPurify plus an inert-DOM pass; remote images are blocked. Both inbox types use real `@gmail.com` addresses delivered through Gmail.
+- **Extra inbox-only refresh.** A **Refresh inbox** button in the inbox toolbar re-polls just the message list — no full reload, no other UI changes — and toasts how many new messages arrived.
+- **Settings sheet** — persisted preferences (auto-refresh 5s, desktop notifications, auto-copy new codes).
+- **Privacy** — email HTML is sanitized with DOMPurify plus an inert-DOM pass; remote images are blocked. Temp addresses are real `@gmail.com` addresses delivered through Gmail.
 
 ## Project layout
 
@@ -37,7 +31,7 @@ blip-web/
 ├─ lib/
 │  ├─ generate.js                Own name generation (letters + numbers only)
 │  └─ server/
-│     ├─ core.js                 Inboxes, messages, 24h retention, permanent lookup, payments, provider calls
+│     ├─ core.js                 Inboxes, messages, 24h retention, provider calls (+ optional permanent/payments)
 │     ├─ providers.js            Emailnator + temp-mail.io clients
 │     ├─ otp.js / util.js        OTP extraction, helpers
 │     ├─ http.js                 Routing + CORS for the API
@@ -46,7 +40,7 @@ blip-web/
 ├─ supabase/schema.sql           blip_kv table + RLS policies (run in the SQL Editor)
 ├─ scripts/apply-schema.mjs      Apply the schema with psql/pg
 ├─ public/
-│  ├─ app.css                    Existing Blip styles + new nav/search/welcome/pay styles
+│  ├─ app.css                    Existing Blip styles + new welcome/refresh styles
 │  ├─ web/                       main.js, view-inbox.js, view-detail.js, icons.js, util.js, otp.js
 │  ├─ fonts/ vendor/ icons/
 ├─ test/unit.mjs                 API unit tests (node test/unit.mjs)
@@ -61,7 +55,7 @@ All JSON. Requests may include `X-Blip-User: <8–64 chars [A-Za-z0-9_-]>`; if m
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Service check |
-| GET | `/api/bootstrap?permanent=<email>` | Create-or-return the visitor's temp Gmail inbox (polled) and, optionally, a permanent inbox by email |
+| GET | `/api/bootstrap` | Create-or-return the visitor's temp Gmail inbox (polled) |
 | POST | `/api/temp/generate` | Replace the visitor's temp Gmail with a brand-new complete address |
 | GET/POST | `/api/temp`, `/api/temp/poll` | Poll the current temp inbox (notifies/purges expired mail) |
 | POST | `/api/temp/message` | `{ messageId }` — fetch a Gmail message body + OTP |
@@ -105,9 +99,9 @@ Locally, set `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` (or leave them unset t
    - **Upstash for Redis / Vercel KV** — connect one from the Vercel dashboard; it injects `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or the `KV_REST_API_*` pair).
    - **GitHub-backed JSON store** — set `GITHUB_DATA_TOKEN` + `GITHUB_DATA_REPO=<owner>/<repo>`.
 
-   `lib/server/kv.js` picks the first configured store (Supabase → Upstash → GitHub → `/tmp` as a last resort). Redeploy after adding variables. The current production deployment uses Supabase, which is what makes permanent inboxes searchable across visitors and serverless instances.
+   `lib/server/kv.js` picks the first configured store (Supabase → Upstash → GitHub → `/tmp` as a last resort). Redeploy after adding variables. The current production deployment uses Supabase, which keeps each visitor's temp inbox stable across serverless instances.
 
-3. **Open the deployed URL**, allow notifications if you want desktop alerts, and use Temp Mail / Permanent Email from the navbar.
+3. **Open the deployed URL**, allow notifications if you want desktop alerts, and use Temp Mail from the navbar.
 
 ### Optional: use a separate Cloudflare Worker API
 
@@ -117,10 +111,9 @@ The same API also ships as a Cloudflare Worker in `../blip-api`. If you deploy t
 
 - Emailnator rate-limits new Gmail addresses; **Generate new** requests a fresh base every time, so if it responds 429 the UI shows a clear error and keeps the previous address working. **Use Generate sparingly.**
 - Gmail addresses last 24h and their messages are auto-deleted after 24h (as requested). Temp mail is public at Emailnator upstream; don't use it for sensitive accounts.
-- Permanent email addresses are private temp-mail.io inboxes on a non-Gmail domain (temp-mail.io does not offer plain Gmail inboxes). Messages are retained in the site's storage until you delete them; mail at the upstream provider is still subject to that provider's retention.
-- Open permanent inboxes are reachable by anyone who knows the exact address, by design (search).
+- The UI is temp-only now. The `/api/permanent/*` and `/api/payments/*` routes still exist server-side (with their tests) as an optional extra, but nothing in the site surfaces them.
 
 ## Tests
 
-- `node test/unit.mjs` — 13 API tests (bootstrap, Generate new replacing the address, 24h auto-delete + expiry, permanent inbox + search, per-user isolation, rate-limit mapping, CORS/health).
-- Browser E2E (run locally against `npm start`, not included in the repo): 21 UI/feature checks, 20 responsive layout checks (1280 / 900 / 560 / 400 px), and 26 live-mail checks covering FormSubmit activation + OTP delivery to both a temp Gmail and a permanent inbox, search from another visitor, and 24h temp deletion vs permanent retention.
+- `node test/unit.mjs` — 13 API tests (bootstrap, Generate new replacing the address, 24h auto-delete + expiry, per-user isolation, rate-limit mapping, CORS/health, plus the optional permanent-email endpoints).
+- Browser E2E (run locally against `npm start`, not included in the repo): 23 UI/feature checks (temp-only UI, inbox-only Refresh inbox button, Generate new, settings sheet) and 20 responsive layout checks (1280 / 900 / 560 / 400 px).

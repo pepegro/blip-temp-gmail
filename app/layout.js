@@ -2,8 +2,8 @@ import './globals.css';
 import ClientBoot from './ClientBoot.js';
 
 export const metadata = {
-  title: 'Blip — Temp Gmail & Permanent Email',
-  description: 'Generate a temporary @gmail.com address with its own inbox, auto-delete messages after 24h, and create searchable permanent email addresses.',
+  title: 'Blip — Temp Gmail Inbox',
+  description: 'Generate a temporary @gmail.com address with its own inbox; messages auto-delete after 24 hours.',
   icons: { icon: '/icons/icon32.png' }
 };
 
